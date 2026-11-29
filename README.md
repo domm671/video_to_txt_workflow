@@ -1,6 +1,6 @@
 # Whisper Small 视频转录与整理
 
-将中文视频转成纯文本校订稿和易读的 Markdown 正文。FFmpeg 提取音轨后，faster-whisper 使用本地 Whisper Small 模型转录，优先使用 NVIDIA GPU，失败时自动切换到 CPU。大模型收到一次完整转录，先勘误并连接断句，再根据内容为校订稿安排段落、小标题和列表。
+将中文或英文视频转成纯文本校订稿和易读的 Markdown 正文。FFmpeg 提取音轨后，faster-whisper 使用本地 Whisper Small 模型转录，优先使用 NVIDIA GPU，失败时自动切换到 CPU。大模型收到一次完整转录，先勘误并连接断句，再根据内容为校订稿安排段落、小标题和列表。
 
 音频提取和语音转录在本机运行。勘误和 Markdown 整理会把转录文本发送给你配置的 API 服务。已有音频也可以通过 [本地音频转录](#本地音频转录) 直接生成 TXT。
 
@@ -59,8 +59,14 @@ max_completion_tokens = 393216
 将示例路径换成要处理的视频文件。
 
 ```powershell
+# 默认按中文转录
 .\.venv\Scripts\python.exe .\workflow.py 'E:\视频\示例.mp4'
+
+# 按英文转录
+.\.venv\Scripts\python.exe .\workflow.py 'E:\视频\英文示例.mp4' --language en
 ```
+
+`--language` 指定音轨中的语音语言，支持 `zh`（中文，默认）和 `en`（英文）。勘误稿和 Markdown 使用转录原文的语言。
 
 工作流会检查 `faster-whisper` 和 `OpenCC`，并安装缺失的 Python 依赖。Windows 上缺少 FFmpeg 时会尝试通过 WinGet 安装。使用其他系统或没有 WinGet 时，请先安装 FFmpeg 并将其加入 `PATH`。 [FFmpeg 下载](https://ffmpeg.org/download.html) · [WinGet 文档](https://learn.microsoft.com/windows/package-manager/winget/install)
 
@@ -76,16 +82,28 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 
 ## 本地音频转录
 
-这两个交互式入口可以直接读取音频文件。按提示输入音频路径，输出写入 `txt/<音频名>.txt`，编码为 UTF-8 BOM。转录使用中文识别、静音过滤和繁体转简体。
+这两个交互式入口可以直接读取音频文件。按提示输入音频路径，输出写入 `txt/<音频名>.txt`，编码为 UTF-8 BOM。转录启用静音过滤，中文模式会将结果转为简体中文。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install faster-whisper OpenCC
 
-# CPU
+# CPU，默认中文
 .\.venv\Scripts\python.exe .\test_whisper.py
 
-# NVIDIA CUDA
+# CPU，英文
+.\.venv\Scripts\python.exe .\test_whisper.py --language en
+
+# NVIDIA CUDA，默认中文
 .\.venv\Scripts\python.exe .\test_whisper_gpu.py
+
+# NVIDIA CUDA，英文
+.\.venv\Scripts\python.exe .\test_whisper_gpu.py --language en
+```
+
+也可以直接指定输入音频和输出路径。
+
+```powershell
+.\.venv\Scripts\python.exe .\transcribe.py 'E:\音频\英文示例.wav' .\txt\英文示例.txt cpu --language en
 ```
 
 ## 常见问题
@@ -100,7 +118,7 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 | 文件 | 用途 |
 | --- | --- |
 | `workflow.py` | 视频工作流入口，负责提取音轨、设备回退和 API 调用 |
-| `transcribe.py` | 视频工作流使用的本地转录脚本 |
+| `transcribe.py` | 共用的本地转录脚本，可直接指定输入音频、输出路径和设备 |
 | `test_whisper.py`、`test_whisper_gpu.py` | CPU 和 CUDA 音频转录入口 |
 | `config.toml` | 本地 Whisper 模型路径 |
 | `api_config.example.toml` | 大模型 API 配置模板 |

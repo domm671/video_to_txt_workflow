@@ -101,6 +101,7 @@ class WorkflowTests(unittest.TestCase):
     def test_output_files_include_original_video_name(self):
         def transcribe(command, **kwargs):
             if command[0] == "python":
+                self.assertEqual(command[4:], ["cuda", "--language", "zh"])
                 Path(command[3]).write_text("原始转录。", encoding="utf-8-sig")
             return CompletedProcess(command, 0)
 
@@ -124,6 +125,32 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual({file.name for file in output.iterdir()}, set(expected))
             for name, content in expected.items():
                 self.assertEqual((output / name).read_text(encoding="utf-8-sig").strip(), content)
+
+    def test_english_transcription_keeps_language_after_gpu_fallback(self):
+        transcript = "This is an English recording."
+
+        def transcribe(command, **kwargs):
+            if command[0] == "python":
+                if command[4] == "cuda":
+                    return CompletedProcess(command, 1)
+                Path(command[3]).write_text(transcript, encoding="utf-8-sig")
+            return CompletedProcess(command, 0)
+
+        with (
+            TemporaryDirectory() as directory,
+            patch("workflow.BASE_DIR", Path(directory)),
+            patch("workflow.python_with_dependencies", return_value="python"),
+            patch("workflow.ffmpeg_executable", return_value="ffmpeg"),
+            patch("workflow.subprocess.run", side_effect=transcribe) as subprocess_run,
+            patch("workflow.complete", return_value=(transcript, transcript)) as complete_transcript,
+        ):
+            run(Path(directory) / "english.mp4", (), language="en")
+
+        self.assertEqual(
+            [call.args[0][4:] for call in subprocess_run.call_args_list[1:]],
+            [["cuda", "--language", "en"], ["cpu", "--language", "en"]],
+        )
+        complete_transcript.assert_called_once_with((), transcript)
 
     @patch("workflow.urlopen")
     def test_response_missing_markdown_is_rejected(self, urlopen):
