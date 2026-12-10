@@ -6,7 +6,8 @@ from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from workflow import CORRECTED_MARKER, MARKDOWN_MARKER, api_settings, complete, run
+from edit_transcript import CORRECTED_MARKER, MARKDOWN_MARKER, api_settings, complete
+from workflow import run
 
 
 class WorkflowTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "请在 api_config.toml 中填写"):
                 api_settings(path)
 
-    @patch("workflow.urlopen")
+    @patch("edit_transcript.urlopen")
     def test_ark_stream_uses_pi_request_parameters_and_collects_only_answer(self, urlopen):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "api_config.toml"
@@ -75,14 +76,14 @@ class WorkflowTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "reasoning_effort"):
                         api_settings(path)
 
-    @patch("workflow.urlopen")
+    @patch("edit_transcript.urlopen")
     def test_interrupted_stream_is_rejected(self, urlopen):
         urlopen.return_value = io.BytesIO(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
         settings = ("https://example.com/chat/completions", "test-key", "test-model", {"stream": True})
         with self.assertRaisesRegex(RuntimeError, "未返回完整"):
             complete(settings, "原文")
 
-    @patch("workflow.urlopen")
+    @patch("edit_transcript.urlopen")
     def test_full_transcript_and_both_outputs_use_one_request(self, urlopen):
         transcript = "这是连续的原始段落。\n" * 600
         corrected = "这是一段校订后的正文。"
@@ -112,8 +113,8 @@ class WorkflowTests(unittest.TestCase):
                 patch("workflow.BASE_DIR", root),
                 patch("workflow.python_with_dependencies", return_value="python"),
                 patch("workflow.ffmpeg_executable", return_value="ffmpeg"),
-                patch("workflow.subprocess.run", side_effect=transcribe),
-                patch("workflow.complete", return_value=("校订稿。", "## 正文\n\n校订稿。")),
+                patch("subprocess.run", side_effect=transcribe),
+                patch("edit_transcript.complete", return_value=("校订稿。", "## 正文\n\n校订稿。")),
             ):
                 output = run(video, ())
 
@@ -141,8 +142,8 @@ class WorkflowTests(unittest.TestCase):
             patch("workflow.BASE_DIR", Path(directory)),
             patch("workflow.python_with_dependencies", return_value="python"),
             patch("workflow.ffmpeg_executable", return_value="ffmpeg"),
-            patch("workflow.subprocess.run", side_effect=transcribe) as subprocess_run,
-            patch("workflow.complete", return_value=(transcript, transcript)) as complete_transcript,
+            patch("subprocess.run", side_effect=transcribe) as subprocess_run,
+            patch("edit_transcript.complete", return_value=(transcript, transcript)) as complete_transcript,
         ):
             run(Path(directory) / "english.mp4", (), language="en")
 
@@ -152,7 +153,7 @@ class WorkflowTests(unittest.TestCase):
         )
         complete_transcript.assert_called_once_with((), transcript)
 
-    @patch("workflow.urlopen")
+    @patch("edit_transcript.urlopen")
     def test_response_missing_markdown_is_rejected(self, urlopen):
         content = f"{CORRECTED_MARKER}\n校订后的正文。"
         response = {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
@@ -160,7 +161,7 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "返回格式有误"):
             complete(("https://example.com/chat/completions", "test-key", "test-model", {}), "原文")
 
-    @patch("workflow.urlopen")
+    @patch("edit_transcript.urlopen")
     def test_truncated_completion_is_rejected(self, urlopen):
         response = {"choices": [{"finish_reason": "length", "message": {"content": "不完整"}}]}
         urlopen.return_value = io.BytesIO(json.dumps(response).encode("utf-8"))

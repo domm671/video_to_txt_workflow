@@ -1,4 +1,5 @@
 import argparse
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -34,6 +35,21 @@ def transcribe_audio(audio, output, device, language):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("".join(lines), encoding="utf-8-sig")
     print(f"\n识别完成！输出文件：{output}", flush=True)
+
+
+def transcribe_with_fallback(python, audio, raw_file, language):
+    command = [python, str(BASE_DIR / "transcribe.py"), str(audio), str(raw_file)]
+    language_option = ["--language", language]
+    gpu = subprocess.run([*command, "cuda", *language_option])
+    if gpu.returncode:
+        if gpu.returncode in (-2, 130, 0xC000013A, -1073741510):
+            raise KeyboardInterrupt
+        print(f"GPU 转录失败（退出码 {gpu.returncode}），切换到 CPU……", flush=True)
+        subprocess.run([*command, "cpu", *language_option], check=True)
+    transcript = raw_file.read_text(encoding="utf-8-sig").strip()
+    if not transcript:
+        raise RuntimeError("Whisper 未识别到可用的语音文本。")
+    return transcript
 
 
 def interactive_main(device):

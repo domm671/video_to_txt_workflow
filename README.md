@@ -88,16 +88,16 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 .\.venv\Scripts\python.exe -m pip install faster-whisper OpenCC
 
 # CPU，默认中文
-.\.venv\Scripts\python.exe .\test_whisper.py
+.\.venv\Scripts\python.exe -m test.test_whisper
 
 # CPU，英文
-.\.venv\Scripts\python.exe .\test_whisper.py --language en
+.\.venv\Scripts\python.exe -m test.test_whisper --language en
 
 # NVIDIA CUDA，默认中文
-.\.venv\Scripts\python.exe .\test_whisper_gpu.py
+.\.venv\Scripts\python.exe -m test.test_whisper_gpu
 
 # NVIDIA CUDA，英文
-.\.venv\Scripts\python.exe .\test_whisper_gpu.py --language en
+.\.venv\Scripts\python.exe -m test.test_whisper_gpu --language en
 ```
 
 也可以直接指定输入音频和输出路径。
@@ -117,17 +117,20 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 
 | 文件 | 用途 |
 | --- | --- |
-| `workflow.py` | 视频工作流入口，负责提取音轨、设备回退和 API 调用 |
-| `transcribe.py` | 共用的本地转录脚本，可直接指定输入音频、输出路径和设备 |
-| `test_whisper.py`、`test_whisper_gpu.py` | CPU 和 CUDA 音频转录入口 |
+| [`workflow.py`](workflow.py) | 视频工作流入口，负责串联各阶段和管理输出目录 |
+| [`prepare_environment.py`](prepare_environment.py) | 检查 Python 依赖和 FFmpeg，缺失时尝试安装 |
+| [`extract_audio.py`](extract_audio.py) | 提取视频的第一条音轨，转为 16 kHz 单声道 WAV |
+| [`transcribe.py`](transcribe.py) | 运行本地 Whisper，处理工作流的 GPU 到 CPU 回退，也可直接转录音频 |
+| [`edit_transcript.py`](edit_transcript.py) | 读取 API 配置，一次请求生成校订 TXT 和 Markdown，并保存两份结果 |
+| [`test/test_whisper.py`](test/test_whisper.py)、[`test/test_whisper_gpu.py`](test/test_whisper_gpu.py) | CPU 和 CUDA 音频转录入口 |
 | `config.toml` | 本地 Whisper 模型路径 |
 | `api_config.example.toml` | 大模型 API 配置模板 |
-| `test_workflow.py` | API 配置、流式响应和输出校验的单元测试 |
+| [`test/test_workflow.py`](test/test_workflow.py) | API 配置、流式响应和输出校验的单元测试 |
 
 运行工作流测试。
 
 ```powershell
-python -m unittest -v test_workflow
+python -m unittest -v test.test_workflow
 ```
 
 模型权重、虚拟环境、`input/` 素材和 `txt/` 输出均保留在本机。 [Git 忽略规则](.gitignore)
