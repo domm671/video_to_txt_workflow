@@ -153,6 +153,47 @@ class WorkflowTests(unittest.TestCase):
         )
         complete_transcript.assert_called_once_with((), transcript)
 
+    def test_a770_workflow_reuses_extracted_audio_and_saves_only_transcript(self):
+        transcript = "First line.\nSecond line."
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            aila = root / "Aila 安装"
+            executable = aila / "aila_runtime" / "Aila.exe"
+            model = aila / "models" / "Qwen3-ASR-1.7B-BNB-NF4"
+            executable.parent.mkdir(parents=True)
+            model.mkdir(parents=True)
+            executable.touch()
+            (model / "model.safetensors").touch()
+            (root / "config.toml").write_text('aila_root = "Aila 安装"\n', encoding="utf-8")
+            video = root / "英文 视频.mp4"
+
+            stdout = b"First line.\r\nSecond line.\r\n[Language] English\r\n[Audio: 6.0s]\r\n"
+
+            with (
+                patch("workflow.BASE_DIR", root),
+                patch("transcribe.BASE_DIR", root),
+                patch("workflow.python_with_dependencies") as python_dependencies,
+                patch("workflow.ffmpeg_executable", return_value="ffmpeg"),
+                patch("subprocess.run", side_effect=[
+                    CompletedProcess("ffmpeg", 0), CompletedProcess("Aila.exe", 0, stdout=stdout, stderr=b""),
+                ]) as subprocess_run,
+                patch("edit_transcript.complete", return_value=(transcript, transcript)) as complete_transcript,
+            ):
+                output = run(video, (), language="en", device="a770")
+
+            python_dependencies.assert_not_called()
+            ffmpeg_call, aila_call = subprocess_run.call_args_list
+            wav = ffmpeg_call.args[0][-1]
+            self.assertEqual(aila_call.args[0], [
+                str(executable), "--model", str(model), "--transcribe", wav,
+                "--asr-segment", "30", "--log-level", "warning", "--forced-lang", "English",
+            ])
+            self.assertEqual(aila_call.kwargs["cwd"], aila)
+            self.assertEqual(
+                (output / f"{video.stem}_原始转录.txt").read_text(encoding="utf-8-sig"), transcript + "\n",
+            )
+            complete_transcript.assert_called_once_with((), transcript)
+
     @patch("edit_transcript.urlopen")
     def test_response_missing_markdown_is_rejected(self, urlopen):
         content = f"{CORRECTED_MARKER}\n校订后的正文。"

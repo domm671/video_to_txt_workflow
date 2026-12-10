@@ -1,6 +1,6 @@
 # Whisper Small 视频转录与整理
 
-将中文或英文视频转成纯文本校订稿和易读的 Markdown 正文。FFmpeg 提取音轨后，faster-whisper 使用本地 Whisper Small 模型转录，优先使用 NVIDIA GPU，失败时自动切换到 CPU。大模型收到一次完整转录，先勘误并连接断句，再根据内容为校订稿安排段落、小标题和列表。
+将中文或英文视频转成纯文本校订稿和易读的 Markdown 正文。FFmpeg 提取音轨后，可用 NVIDIA CUDA 或 CPU 运行 Whisper Small，也可用 Intel Arc A770 运行 Aila Qwen3-ASR。默认优先使用 CUDA，失败时自动切换到 CPU。大模型收到一次完整转录，先勘误并连接断句，再根据内容为校订稿安排段落、小标题和列表。
 
 音频提取和语音转录在本机运行。勘误和 Markdown 整理会把转录文本发送给你配置的 API 服务。已有音频也可以通过 [本地音频转录](#本地音频转录) 直接生成 TXT。
 
@@ -8,9 +8,16 @@
 
 以下命令适用于 Windows PowerShell。克隆仓库后，在项目根目录运行。需要 Python 3.11 或更高版本。
 
-### 1. 准备 Whisper Small 模型
+### 1. 准备转录模型
 
-创建虚拟环境并下载 CTranslate2 格式的模型。已有模型时，只需创建虚拟环境并在 `config.toml` 中设置 `model_path`，相对路径以项目根目录为准。 [模型文件](https://huggingface.co/Systran/faster-whisper-small) · [Hugging Face CLI 文档](https://huggingface.co/docs/huggingface_hub/en/guides/cli#download-to-a-local-folder)
+**Intel Arc A770**。Windows 上复用已安装的 Aila v0.4.0。在 `config.toml` 中设置 `aila_root`，相对路径以项目根目录为准。该目录下应有 `aila_runtime/Aila.exe` 和完整的 `models/Qwen3-ASR-1.7B-BNB-NF4/`。仓库配置指向本机现有安装的相对路径。A770 转录需要 FFmpeg 和 Aila。 [Aila 项目](https://github.com/Blackwood416/Aila) · [Qwen3-ASR NF4 模型](https://huggingface.co/Blackwood416/Qwen3-ASR-1.7B-BNB-NF4)
+
+```toml
+aila_root = "E:/AI/LLM_reason_framework/intel/Aila-v0.4.0-win64"
+```
+
+**NVIDIA CUDA 或 CPU**。创建虚拟环境并下载 CTranslate2 格式的模型。已有模型时，只需创建虚拟环境并在 `config.toml` 中设置 `model_path`，相对路径以项目根目录为准。 [模型文件](https://huggingface.co/Systran/faster-whisper-small) · [Hugging Face CLI 文档](https://huggingface.co/docs/huggingface_hub/en/guides/cli#download-to-a-local-folder)
+
 
 ```powershell
 python -m venv .venv
@@ -59,22 +66,25 @@ max_completion_tokens = 393216
 将示例路径换成要处理的视频文件。
 
 ```powershell
-# 默认按中文转录
-.\.venv\Scripts\python.exe .\workflow.py 'E:\视频\示例.mp4'
+# Intel Arc A770，默认中文
+python .\workflow.py 'E:\视频\示例.mp4' --device a770
 
-# 按英文转录
-.\.venv\Scripts\python.exe .\workflow.py 'E:\视频\英文示例.mp4' --language en
+# Intel Arc A770，英文
+python .\workflow.py 'E:\视频\英文示例.mp4' --device a770 --language en
+
+# Whisper，优先 CUDA，失败时回退 CPU
+.\.venv\Scripts\python.exe .\workflow.py 'E:\视频\示例.mp4'
 ```
 
-`--language` 指定音轨中的语音语言，支持 `zh`（中文，默认）和 `en`（英文）。勘误稿和 Markdown 使用转录原文的语言。
+`--device` 支持 `auto`（默认，Whisper CUDA 失败时回退到 CPU）、`cuda`（仅 NVIDIA CUDA）、`cpu`（仅 CPU）和 `a770`（Aila，以 30 秒为分段时长）。显式指定设备时，转录失败会报告该设备的错误。三个后端均支持 `--language zh`（默认）和 `--language en`。勘误稿和 Markdown 使用转录原文的语言。
 
-工作流会检查 `faster-whisper` 和 `OpenCC`，并安装缺失的 Python 依赖。Windows 上缺少 FFmpeg 时会尝试通过 WinGet 安装。使用其他系统或没有 WinGet 时，请先安装 FFmpeg 并将其加入 `PATH`。 [FFmpeg 下载](https://ffmpeg.org/download.html) · [WinGet 文档](https://learn.microsoft.com/windows/package-manager/winget/install)
+使用 Whisper 时，工作流会检查 `faster-whisper` 和 `OpenCC` 并安装缺失的依赖。Windows 上缺少 FFmpeg 时会尝试通过 WinGet 安装。使用其他系统或没有 WinGet 时，请先安装 FFmpeg 并将其加入 `PATH`。 [FFmpeg 下载](https://ffmpeg.org/download.html) · [WinGet 文档](https://learn.microsoft.com/windows/package-manager/winget/install)
 
 每次运行在 `txt/<视频名>-<随机后缀>/` 下保存三个文件。文件名中的 `<视频名>` 为原视频去掉扩展名后的完整名称，例如 `示例.mp4` 对应 `示例_勘误后.txt`。
 
 | 文件 | 内容 |
 | --- | --- |
-| `<视频名>_原始转录.txt` | 从视频第一条音轨得到的 Whisper 转录 |
+| `<视频名>_原始转录.txt` | 所选本地模型从视频第一条音轨得到的转录正文 |
 | `<视频名>_勘误后.txt` | 大模型校订后的全文，包括错字修正、断句连接和语义分段 |
 | `<视频名>_勘误后.md` | 同一份校订全文的 Markdown 版，按内容排版，保留原意、叙述顺序和细节 |
 
@@ -82,7 +92,7 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 
 ## 本地音频转录
 
-这两个交互式入口可以直接读取音频文件。按提示输入音频路径，输出写入 `txt/<音频名>.txt`，编码为 UTF-8 BOM。转录启用静音过滤，中文模式会将结果转为简体中文。
+下面两个 Whisper 交互式入口可以直接读取音频文件。按提示输入音频路径，输出写入 `txt/<音频名>.txt`，编码为 UTF-8 BOM。Whisper 启用静音过滤，中文模式会将结果转为简体中文。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install faster-whisper OpenCC
@@ -104,12 +114,13 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 
 ```powershell
 .\.venv\Scripts\python.exe .\transcribe.py 'E:\音频\英文示例.wav' .\txt\英文示例.txt cpu --language en
+python .\transcribe.py 'E:\音频\中文示例.m4a' .\txt\中文示例.txt a770
 ```
 
 ## 常见问题
 
-- **GPU 加载失败**。检查 NVIDIA 驱动、cuBLAS 和 cuDNN 是否与已安装的 CTranslate2 版本匹配。视频工作流会自动回退到 CPU。 [faster-whisper GPU 环境说明](https://github.com/SYSTRAN/faster-whisper#gpu)
-- **找不到模型**。检查 `config.toml` 的 `model_path`，确认目标目录下有 `model.bin`、`config.json` 和 `tokenizer.json`。
+- **CUDA 加载失败**。检查 NVIDIA 驱动、cuBLAS 和 cuDNN 是否与已安装的 CTranslate2 版本匹配。`--device auto` 会在 CUDA 失败时回退到 CPU。 [faster-whisper GPU 环境说明](https://github.com/SYSTRAN/faster-whisper#gpu)
+- **找不到模型**。Whisper 检查 `model_path`，确认目录下有 `model.bin`、`config.json` 和 `tokenizer.json`。Aila 检查 `aila_root`，确认已安装 Aila 运行时和 Qwen3-ASR NF4 模型。
 - **模型返回不完整**。一次调用需要容纳完整转录和两份输出。检查所用模型的上下文窗口和服务商支持的输出上限配置。
 - **FFmpeg 提取失败**。确认 `ffmpeg -version` 能运行，且视频文件包含音轨。
 
@@ -120,12 +131,12 @@ API 请求结束后，终端会显示模型请求耗时。请求失败或响应�
 | [`workflow.py`](workflow.py) | 视频工作流入口，负责串联各阶段和管理输出目录 |
 | [`prepare_environment.py`](prepare_environment.py) | 检查 Python 依赖和 FFmpeg，缺失时尝试安装 |
 | [`extract_audio.py`](extract_audio.py) | 提取视频的第一条音轨，转为 16 kHz 单声道 WAV |
-| [`transcribe.py`](transcribe.py) | 运行本地 Whisper，处理工作流的 GPU 到 CPU 回退，也可直接转录音频 |
+| [`transcribe.py`](transcribe.py) | 运行本地 Whisper 或 Aila，支持 CUDA 到 CPU 回退及直接转录音频 |
 | [`edit_transcript.py`](edit_transcript.py) | 读取 API 配置，一次请求生成校订 TXT 和 Markdown，并保存两份结果 |
 | [`test/test_whisper.py`](test/test_whisper.py)、[`test/test_whisper_gpu.py`](test/test_whisper_gpu.py) | CPU 和 CUDA 音频转录入口 |
-| `config.toml` | 本地 Whisper 模型路径 |
+| `config.toml` | 本地 Whisper 模型路径和 Aila 安装目录 |
 | `api_config.example.toml` | 大模型 API 配置模板 |
-| [`test/test_workflow.py`](test/test_workflow.py) | API 配置、流式响应和输出校验的单元测试 |
+| [`test/test_workflow.py`](test/test_workflow.py) | 转录流程、API 配置、流式响应和输出校验的单元测试 |
 
 运行工作流测试。
 

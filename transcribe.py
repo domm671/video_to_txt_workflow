@@ -2,9 +2,13 @@ import argparse
 import subprocess
 import tomllib
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from extract_audio import extract_audio
+from prepare_environment import BASE_DIR, ffmpeg_executable
 
 
-BASE_DIR = Path(__file__).resolve().parent
+DEVICES = ("cuda", "cpu", "a770")
 
 
 def add_language_argument(parser):
@@ -12,6 +16,13 @@ def add_language_argument(parser):
 
 
 def transcribe_audio(audio, output, device, language):
+    if device == "a770":
+        with TemporaryDirectory() as directory:
+            wav = Path(directory) / "audio.wav"
+            extract_audio(ffmpeg_executable(), audio, wav)
+            transcribe_aila(wav, output, language)
+        return
+
     from faster_whisper import WhisperModel
     from opencc import OpenCC
 
@@ -37,15 +48,62 @@ def transcribe_audio(audio, output, device, language):
     print(f"\n识别完成！输出文件：{output}", flush=True)
 
 
-def transcribe_with_fallback(python, audio, raw_file, language):
+def transcribe_aila(wav, output, language):
+    with (BASE_DIR / "config.toml").open("rb") as config:
+        aila_root = tomllib.load(config).get("aila_root")
+    if not isinstance(aila_root, str) or not aila_root.strip():
+        raise ValueError("请在 config.toml 中设置 Aila 的安装目录 aila_root。")
+
+    root = (BASE_DIR / Path(aila_root).expanduser()).resolve()
+    executable = root / "aila_runtime" / "Aila.exe"
+    model = root / "models" / "Qwen3-ASR-1.7B-BNB-NF4"
+    for required in (executable, model / "model.safetensors"):
+        if not required.is_file():
+            raise FileNotFoundError(f"找不到 Aila 文件：{required}。请检查 config.toml 中的 aila_root。")
+
+    print("正在使用 Aila Qwen3-ASR（Intel Arc）转录……", flush=True)
+    forced_language = {"zh": "Chinese", "en": "English"}[language]
+    result = subprocess.run([
+        str(executable), "--model", str(model), "--transcribe", str(wav.resolve()),
+        "--asr-segment", "30", "--log-level", "warning", "--forced-lang", forced_language,
+    ], cwd=root, capture_output=True)
+    diagnostics = result.stderr.decode("utf-8", errors="replace").strip()
+    if result.returncode:
+        details = diagnostics or result.stdout.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Aila 转录失败（退出码 {result.returncode}）。\n{details}".strip())
+
+    # Aila 0.4.0 在转录正文后附加语言和耗时两行。
+    lines = result.stdout.decode("utf-8-sig").strip().splitlines()
+    if (
+        len(lines) < 3
+        or not lines[-2].startswith("[Language] ")
+        or not lines[-1].startswith("[Audio: ")
+        or not lines[-1].endswith("]")
+    ):
+        raise RuntimeError("Aila 未返回完整的转录正文、语言和耗时。")
+    transcript = "\n".join(lines[:-2]).strip()
+    if diagnostics:
+        print(diagnostics, flush=True)
+    print("\n".join(lines[-2:]), flush=True)
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(transcript + "\n", encoding="utf-8-sig")
+    print(f"识别完成！输出文件：{output}", flush=True)
+    return transcript
+
+
+def transcribe_with_fallback(python, audio, raw_file, language, device="auto"):
     command = [python, str(BASE_DIR / "transcribe.py"), str(audio), str(raw_file)]
     language_option = ["--language", language]
-    gpu = subprocess.run([*command, "cuda", *language_option])
-    if gpu.returncode:
-        if gpu.returncode in (-2, 130, 0xC000013A, -1073741510):
-            raise KeyboardInterrupt
-        print(f"GPU 转录失败（退出码 {gpu.returncode}），切换到 CPU……", flush=True)
-        subprocess.run([*command, "cpu", *language_option], check=True)
+    if device == "auto":
+        gpu = subprocess.run([*command, "cuda", *language_option])
+        if gpu.returncode:
+            if gpu.returncode in (-2, 130, 0xC000013A, -1073741510):
+                raise KeyboardInterrupt
+            print(f"GPU 转录失败（退出码 {gpu.returncode}），切换到 CPU……", flush=True)
+            subprocess.run([*command, "cpu", *language_option], check=True)
+    else:
+        subprocess.run([*command, device, *language_option], check=True)
     transcript = raw_file.read_text(encoding="utf-8-sig").strip()
     if not transcript:
         raise RuntimeError("Whisper 未识别到可用的语音文本。")
@@ -65,7 +123,7 @@ def main():
     parser = argparse.ArgumentParser(description="在本地转录音频")
     parser.add_argument("audio", type=Path, help="音频文件路径")
     parser.add_argument("output", type=Path, help="输出 TXT 路径")
-    parser.add_argument("device", choices=("cuda", "cpu"), help="转录设备")
+    parser.add_argument("device", choices=DEVICES, help="转录设备（a770 使用 Aila）")
     add_language_argument(parser)
     args = parser.parse_args()
     transcribe_audio(args.audio, args.output, args.device, args.language)

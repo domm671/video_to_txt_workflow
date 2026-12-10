@@ -1,2 +1,5 @@
 # 本地模型目录（相对路径以脚本所在目录为准）
 model_path = "models/faster-whisper-small"
+
+# A770 使用的 Aila 安装目录，包含 aila_runtime/ 和 models/
+aila_root = "../LLM_reason_framework/intel/Aila-v0.4.0-win64"

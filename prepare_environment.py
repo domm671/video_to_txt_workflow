@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from transcribe import BASE_DIR
+BASE_DIR = Path(__file__).resolve().parent
 
 
 def python_with_dependencies():
