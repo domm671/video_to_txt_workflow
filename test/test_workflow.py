@@ -159,12 +159,15 @@ class WorkflowTests(unittest.TestCase):
             root = Path(directory).resolve()
             aila = root / "Aila 安装"
             executable = aila / "aila_runtime" / "Aila.exe"
-            model = aila / "models" / "Qwen3-ASR-1.7B-BNB-NF4"
+            model = root / "独立模型目录" / "自定义 ASR 模型"
             executable.parent.mkdir(parents=True)
             model.mkdir(parents=True)
             executable.touch()
             (model / "model.safetensors").touch()
-            (root / "config.toml").write_text('aila_root = "Aila 安装"\n', encoding="utf-8")
+            (root / "config.toml").write_text(
+                'aila_root = "Aila 安装"\naila_model_path = "独立模型目录/自定义 ASR 模型"\n',
+                encoding="utf-8",
+            )
             video = root / "英文 视频.mp4"
 
             stdout = b"First line.\r\nSecond line.\r\n[Language] English\r\n[Audio: 6.0s]\r\n"

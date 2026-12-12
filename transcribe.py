@@ -50,16 +50,22 @@ def transcribe_audio(audio, output, device, language):
 
 def transcribe_aila(wav, output, language):
     with (BASE_DIR / "config.toml").open("rb") as config:
-        aila_root = tomllib.load(config).get("aila_root")
+        settings = tomllib.load(config)
+    aila_root = settings.get("aila_root")
     if not isinstance(aila_root, str) or not aila_root.strip():
         raise ValueError("请在 config.toml 中设置 Aila 的安装目录 aila_root。")
+    aila_model_path = settings.get("aila_model_path")
+    if not isinstance(aila_model_path, str) or not aila_model_path.strip():
+        raise ValueError("请在 config.toml 中设置 Aila 的模型目录 aila_model_path。")
 
     root = (BASE_DIR / Path(aila_root).expanduser()).resolve()
     executable = root / "aila_runtime" / "Aila.exe"
-    model = root / "models" / "Qwen3-ASR-1.7B-BNB-NF4"
-    for required in (executable, model / "model.safetensors"):
-        if not required.is_file():
-            raise FileNotFoundError(f"找不到 Aila 文件：{required}。请检查 config.toml 中的 aila_root。")
+    if not executable.is_file():
+        raise FileNotFoundError(f"找不到 Aila 运行时：{executable}。请检查 config.toml 中的 aila_root。")
+    model = (BASE_DIR / Path(aila_model_path).expanduser()).resolve()
+    weights = model / "model.safetensors"
+    if not weights.is_file():
+        raise FileNotFoundError(f"找不到 Aila 模型权重：{weights}。请检查 config.toml 中的 aila_model_path。")
 
     print("正在使用 Aila Qwen3-ASR（Intel Arc）转录……", flush=True)
     forced_language = {"zh": "Chinese", "en": "English"}[language]

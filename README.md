@@ -10,10 +10,11 @@
 
 ### 1. 准备转录模型
 
-**Intel Arc A770**。Windows 上复用已安装的 Aila v0.4.0。在 `config.toml` 中设置 `aila_root`，相对路径以项目根目录为准。该目录下应有 `aila_runtime/Aila.exe` 和完整的 `models/Qwen3-ASR-1.7B-BNB-NF4/`。仓库配置指向本机现有安装的相对路径。A770 转录需要 FFmpeg 和 Aila。 [Aila 项目](https://github.com/Blackwood416/Aila) · [Qwen3-ASR NF4 模型](https://huggingface.co/Blackwood416/Qwen3-ASR-1.7B-BNB-NF4)
+**Intel Arc A770**。Windows 上使用 FFmpeg 和已安装的 Aila v0.4.0。在 `config.toml` 中将 `aila_root` 指向包含 `aila_runtime/Aila.exe` 的安装目录，将 `aila_model_path` 指向包含 `model.safetensors` 的完整 Qwen3-ASR 模型目录。两项都支持绝对路径，相对路径统一以项目根目录为准。使用旧版配置时请补上 `aila_model_path`。 [Aila 项目](https://github.com/Blackwood416/Aila) · [Qwen3-ASR NF4 模型](https://huggingface.co/Blackwood416/Qwen3-ASR-1.7B-BNB-NF4)
 
 ```toml
 aila_root = "E:/AI/LLM_reason_framework/intel/Aila-v0.4.0-win64"
+aila_model_path = "E:/AI/LLM_reason_framework/intel/models/Qwen3-ASR-1.7B-BNB-NF4"
 ```
 
 **NVIDIA CUDA 或 CPU**。创建虚拟环境并下载 CTranslate2 格式的模型。已有模型时，只需创建虚拟环境并在 `config.toml` 中设置 `model_path`，相对路径以项目根目录为准。 [模型文件](https://huggingface.co/Systran/faster-whisper-small) · [Hugging Face CLI 文档](https://huggingface.co/docs/huggingface_hub/en/guides/cli#download-to-a-local-folder)
@@ -120,7 +121,7 @@ python .\transcribe.py 'E:\音频\中文示例.m4a' .\txt\中文示例.txt a770
 ## 常见问题
 
 - **CUDA 加载失败**。检查 NVIDIA 驱动、cuBLAS 和 cuDNN 是否与已安装的 CTranslate2 版本匹配。`--device auto` 会在 CUDA 失败时回退到 CPU。 [faster-whisper GPU 环境说明](https://github.com/SYSTRAN/faster-whisper#gpu)
-- **找不到模型**。Whisper 检查 `model_path`，确认目录下有 `model.bin`、`config.json` 和 `tokenizer.json`。Aila 检查 `aila_root`，确认已安装 Aila 运行时和 Qwen3-ASR NF4 模型。
+- **找不到模型或 Aila 运行时**。Whisper 检查 `model_path`，确认目录下有 `model.bin`、`config.json` 和 `tokenizer.json`。Aila 的模型目录由 `aila_model_path` 指定，运行时安装目录由 `aila_root` 指定。
 - **模型返回不完整**。一次调用需要容纳完整转录和两份输出。检查所用模型的上下文窗口和服务商支持的输出上限配置。
 - **FFmpeg 提取失败**。确认 `ffmpeg -version` 能运行，且视频文件包含音轨。
 
@@ -134,7 +135,7 @@ python .\transcribe.py 'E:\音频\中文示例.m4a' .\txt\中文示例.txt a770
 | [`transcribe.py`](transcribe.py) | 运行本地 Whisper 或 Aila，支持 CUDA 到 CPU 回退及直接转录音频 |
 | [`edit_transcript.py`](edit_transcript.py) | 读取 API 配置，一次请求生成校订 TXT 和 Markdown，并保存两份结果 |
 | [`test/test_whisper.py`](test/test_whisper.py)、[`test/test_whisper_gpu.py`](test/test_whisper_gpu.py) | CPU 和 CUDA 音频转录入口 |
-| `config.toml` | 本地 Whisper 模型路径和 Aila 安装目录 |
+| `config.toml` | 本地 Whisper 模型目录、Aila 安装目录和 Aila 模型目录 |
 | `api_config.example.toml` | 大模型 API 配置模板 |
 | [`test/test_workflow.py`](test/test_workflow.py) | 转录流程、API 配置、流式响应和输出校验的单元测试 |
 
