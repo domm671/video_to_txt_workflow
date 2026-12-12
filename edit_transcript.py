@@ -1,5 +1,7 @@
 import json
 import tomllib
+from http.client import HTTPException
+from math import isfinite
 from time import perf_counter
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -41,28 +43,55 @@ def api_settings(config_path):
         raise ValueError("API Base URL 必须为 HTTPS 地址，本地回环可使用 HTTP。")
     if url.path.rstrip("/").endswith("/chat/completions"):
         raise ValueError("请在 api_config.toml 中将 base_url 填为 API 基础地址，去掉末尾 /chat/completions。")
-    limits = {name: config[name] for name in ("max_tokens", "max_completion_tokens") if name in config}
-    if len(limits) > 1 or any(type(value) is not int or value < 1 for value in limits.values()):
+    options = {name: config[name] for name in ("max_tokens", "max_completion_tokens") if name in config}
+    if len(options) > 1 or any(type(value) is not int or value < 1 for value in options.values()):
         raise ValueError("请在 api_config.toml 中至多设置一个输出上限字段，值须为正整数。")
     stream = config.get("stream", False)
     if not isinstance(stream, bool):
         raise ValueError("api_config.toml 中的 stream 须为 true 或 false。")
     if stream:
-        limits.update(stream=True, stream_options={"include_usage": True})
+        options.update(stream=True, stream_options={"include_usage": True})
     if "reasoning_effort" in config:
         effort = config["reasoning_effort"]
         if not isinstance(effort, str) or not effort.strip():
             raise ValueError("api_config.toml 中的 reasoning_effort 须为服务商支持的非空字符串。")
-        limits["reasoning_effort"] = effort.strip()
-    return base_url.rstrip("/") + "/chat/completions", key, model, limits
+        options["reasoning_effort"] = effort.strip()
+    for name in ("temperature", "top_p", "repetition_penalty"):
+        if name in config:
+            value = config[name]
+            if type(value) not in (int, float) or (type(value) is float and not isfinite(value)):
+                raise ValueError(f"api_config.toml 中的 {name} 须为有限数值。")
+            options[name] = value
+    if "top_k" in config:
+        top_k = config["top_k"]
+        if type(top_k) is not int or top_k < 0:
+            raise ValueError("api_config.toml 中的 top_k 须为非负整数。")
+        options["top_k"] = top_k
+    if "enable_thinking" in config:
+        thinking = config["enable_thinking"]
+        if not isinstance(thinking, bool):
+            raise ValueError("api_config.toml 中的 enable_thinking 须为 true 或 false。")
+        options["enable_thinking"] = thinking
+    return base_url.rstrip("/") + "/chat/completions", key, model, options
 
 
-def read_chat_stream(response):
+def api_error_detail(event, key):
+    error = event.get("error") if isinstance(event, dict) else None
+    if not isinstance(error, dict):
+        return ""
+    fields = (error.get(name) for name in ("code", "param", "message"))
+    detail = " / ".join(value for value in fields if isinstance(value, str) and value.strip())
+    detail = " ".join(detail.replace(key, "<已隐藏>").split())[:512]
+    return f"（{detail}）" if detail else ""
+
+
+def read_chat_stream(response, key):
     parts = []
     reason = None
     received = 0
+    reasoning_reported = False
     next_report = perf_counter()
-    # shortcut: 方舟的每条 data 行都是独立 JSON。若接入多行 data 事件的服务，再按空行拼接事件。
+    # 方舟和 Aila 都在单条 data 行发送一个 JSON 事件。
     for line in response:
         if not line.startswith(b"data:"):
             continue
@@ -71,13 +100,20 @@ def read_chat_stream(response):
             break
         event = json.loads(data)
         if "error" in event:
-            raise RuntimeError("大模型 API 返回流式错误，原始转录已保留。")
+            raise RuntimeError(f"大模型 API 返回流式错误{api_error_detail(event, key)}。")
+        usage = event.get("usage")
+        if isinstance(usage, dict) and type(usage.get("total_tokens")) is int:
+            print(f"模型共使用 {usage['total_tokens']} tokens。", flush=True)
         choices = event["choices"]
         if not choices:
             continue
         choice = choices[0]
         reason = choice.get("finish_reason") or reason
-        part = (choice.get("delta") or {}).get("content")
+        delta = choice.get("delta") or {}
+        if not reasoning_reported and not parts and delta.get("reasoning_content"):
+            print("模型正在推理，等待正文……", flush=True)
+            reasoning_reported = True
+        part = delta.get("content")
         if isinstance(part, str) and part:
             parts.append(part)
             received += len(part)
@@ -100,14 +136,19 @@ def complete(settings, transcript):
     try:
         with urlopen(request, timeout=900) as response:
             if options.get("stream"):
-                reason, content = read_chat_stream(response)
+                reason, content = read_chat_stream(response, key)
             else:
                 choice = json.load(response)["choices"][0]
                 reason = choice["finish_reason"]
                 content = choice["message"]["content"]
     except HTTPError as error:
-        raise RuntimeError(f"大模型 API 返回 HTTP {error.code}。请检查服务配置、额度及模型上下文限制。") from None
-    except (URLError, TimeoutError):
+        with error:
+            try:
+                detail = api_error_detail(json.loads(error.read(8192)), key)
+            except (OSError, HTTPException, ValueError):
+                detail = ""
+        raise RuntimeError(f"大模型 API 返回 HTTP {error.code}{detail}。") from None
+    except (URLError, TimeoutError, HTTPException):
         raise RuntimeError("大模型 API 连接失败或超时，请检查网络与服务状态。") from None
     except ValueError:
         raise RuntimeError("大模型 API 返回的响应不是有效 JSON。") from None

@@ -44,8 +44,32 @@ if (-not (Test-Path .\api_config.toml)) {
 | `stream` | 可选，设置为 `true` 时随正文到达显示接收进度 |
 | `reasoning_effort` | 可选，推理强度，按所选 API 和模型支持的取值填写，省略时沿用服务端默认值 |
 | `max_completion_tokens` 或 `max_tokens` | 可选，按服务商支持情况选填其中一个，用于设置输出上限 |
+| `temperature`、`top_p` | 可选，按服务商和模型支持的取值设置采样参数 |
+| `enable_thinking`、`top_k`、`repetition_penalty` | 可选，用于支持这些扩展参数的服务，例如 Aila |
 
 真实密钥保存在本机的 `api_config.toml`，该文件已由 `.gitignore` 排除。提交到 GitHub 的配置模板使用空值。 [配置模板](api_config.example.toml)
+
+<details>
+<summary>本地 Aila Qwen4 示例</summary>
+
+启动 AilaServer 并加载聊天模型。`base_url` 与服务的监听端口一致，`model` 使用 `GET /v1/models` 返回的模型 ID。服务开启 Bearer 鉴权时，请填写实际密钥。`--device a770` 控制语音转录，勘误和 Markdown 整理由以下 API 配置选择服务。
+
+```toml
+base_url = "http://127.0.0.1:18080/v1"
+model = "Qwen4-35B-A3B-BNB-NF4"
+api_key = "aila-local"
+stream = true
+temperature = 1
+top_p = 0.95
+enable_thinking = true
+top_k = 20
+repetition_penalty = 1
+reasoning_effort = "low"
+```
+
+这里省略 `max_tokens` 和 `max_completion_tokens`，由 Aila 按剩余上下文确定生成上限。切换自云端配置时，删去这两项的旧设置。显式上限过大可能触发 HTTP 400。流式请求在收到推理、正文和 token 用量时显示相应进度，输出文件只使用模型正文。 [AilaServer 接口文档](https://github.com/Blackwood416/Aila/blob/main/docs/inference-server.md)
+
+</details>
 
 <details>
 <summary>火山方舟 Agent Plan 示例</summary>

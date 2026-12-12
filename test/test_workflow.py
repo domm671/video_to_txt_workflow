@@ -5,6 +5,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from edit_transcript import CORRECTED_MARKER, MARKDOWN_MARKER, api_settings, complete
 from workflow import run
@@ -63,6 +64,55 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(payload["stream_options"], {"include_usage": True})
         self.assertEqual(payload["reasoning_effort"], "low")
         self.assertNotIn("max_tokens", payload)
+
+    @patch("edit_transcript.urlopen")
+    def test_aila_stream_sends_sampling_parameters_without_an_output_limit(self, urlopen):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "api_config.toml"
+            path.write_text(
+                'base_url = "http://127.0.0.1:18080/v1"\n'
+                'model = "Qwen4-35B-A3B-BNB-NF4"\napi_key = "aila-local"\n'
+                'stream = true\ntemperature = 1\ntop_p = 0.95\n'
+                'enable_thinking = true\ntop_k = 20\nrepetition_penalty = 1\nreasoning_effort = "low"\n',
+                encoding="utf-8",
+            )
+            settings = api_settings(path)
+
+        corrected = "校订后的正文。"
+        markdown = f"## 正文\n\n{corrected}"
+        events = [
+            {"choices": [{"delta": {"role": "assistant"}}], "usage": None},
+            {"choices": [{"delta": {"reasoning_content": "推理片段"}}], "usage": None},
+            {"choices": [{"delta": {"content": f"{CORRECTED_MARKER}\n{corrected}\n{MARKDOWN_MARKER}\n{markdown}"}}]},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": None},
+            {"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 60, "total_tokens": 80}},
+        ]
+        data = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        urlopen.return_value = io.BytesIO((data + "data: [DONE]\n\n").encode("utf-8"))
+        with patch("builtins.print") as progress:
+            self.assertEqual(complete(settings, "原文"), (corrected, markdown))
+        progress.assert_any_call("模型共使用 80 tokens。", flush=True)
+        urlopen.assert_called_once()
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:18080/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer aila-local")
+        payload = json.loads(request.data)
+        self.assertEqual(payload.pop("model"), "Qwen4-35B-A3B-BNB-NF4")
+        self.assertEqual(payload.pop("messages")[-1], {"role": "user", "content": "原文"})
+        self.assertEqual(payload, {
+            "stream": True, "stream_options": {"include_usage": True},
+            "temperature": 1, "top_p": 0.95, "top_k": 20,
+            "enable_thinking": True, "repetition_penalty": 1, "reasoning_effort": "low",
+        })
+
+    @patch("edit_transcript.urlopen")
+    def test_http_error_reports_service_details_and_masks_the_key(self, urlopen):
+        endpoint = "http://127.0.0.1:18080/v1/chat/completions"
+        error = {"error": {"code": "invalid_parameter", "param": "max_tokens", "message": "Out of range (test-key)"}}
+        urlopen.side_effect = HTTPError(endpoint, 400, "Bad Request", {}, io.BytesIO(json.dumps(error).encode("utf-8")))
+        with self.assertRaisesRegex(RuntimeError, r"HTTP 400.*invalid_parameter / max_tokens / Out of range") as raised:
+            complete((endpoint, "test-key", "test-model", {"max_tokens": 1048576}), "原文")
+        self.assertNotIn("test-key", str(raised.exception))
 
     def test_api_settings_rejects_invalid_reasoning_effort(self):
         with TemporaryDirectory() as directory:
